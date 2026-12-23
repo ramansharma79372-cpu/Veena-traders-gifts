@@ -99,19 +99,16 @@ th{color:var(--muted);font-weight:500}
  <div class="card"><h2>Payment history</h2><ul class="hist" id="hist"></ul></div>
 </div>
 <div id="panel" class="hidden">
- <div class="tabs"><button data-t="users" class="on">Customers</button><button data-t="gifts">Gift settings</button><button data-t="add">Payment jodein</button><button id="out">Logout</button></div>
- <div id="t-users" class="card"><h2>Customers</h2><div class="scroll"><table><thead><tr><th>Naam / Mobile</th><th>Payments</th><th>Kul amount</th><th>Gift</th></tr></thead><tbody id="ub"></tbody></table></div></div>
+ <div class="tabs"><button data-t="users" class="on">Customers</button><button data-t="gifts">Gift settings</button><button id="out">Logout</button></div>
+ <div id="t-users"><div class="card"><p id="stats"></p><input id="q" type="search" placeholder="Naam ya mobile khojein"></div><div id="list"></div></div>
  <div id="t-gifts" class="card hidden"><h2>Gift kab aur kya milega</h2>
   <label>Kitni payment ke baad gift</label><input id="tg" type="number" min="1" max="20">
   <label>Kam se kam payment (₹)</label><input id="mn" type="number" min="1">
   <label>Round kitne mahine ka</label><input id="cm" type="number" min="1" max="12">
   <label>Amount range ke hisab se gifts</label><div id="tl"></div>
   <button class="btn ghost small" id="addT">+ Gift jodein</button><button class="btn" id="saveS">Save karein</button></div>
- <div id="t-add" class="card hidden"><h2>Payment jodein</h2>
-  <label>Customer mobile</label><input id="mp" type="tel" maxlength="10" list="nums"><datalist id="nums"></datalist>
-  <div id="found"></div>
-  <label>Amount (₹)</label><input id="ma" type="number" inputmode="decimal"><button class="btn" id="mB">Payment jodein</button></div>
 </div>
+<div id="toast" style="position:fixed;bottom:20px;left:16px;right:16px;background:#222;color:#fff;padding:12px;border-radius:10px;text-align:center;display:none;z-index:9"></div>
 </main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -119,58 +116,74 @@ th{color:var(--muted);font-weight:500}
 <script src="config.js"></script>
 <script>
 const $=i=>document.getElementById(i);
-const flag=()=>{try{return localStorage.getItem('vt_out')}catch(e){return null}};
-const setFlag=v=>{try{v?localStorage.setItem('vt_out','1'):localStorage.removeItem('vt_out')}catch(e){}};
-let S={n:5,min:100,months:1,rules:[{lo:0,hi:'',pct:0,item:'Owner ka gift yahan set karein'}]},cus=[],mine=null,subs=[],isOwner=false;
+let S={n:5,min:100,months:1,rules:[{lo:0,hi:'',pct:0,item:'Owner ka gift yahan set karein'}]},cus=[],mine=null,isOwner=false,seen=null,myId='';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const rs=v=>'₹'+Number(v).toLocaleString('en-IN'),day=t=>new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
+const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)};
 const fail=e=>alert('Kaam nahi hua: '+(e.code||e.message));
+const flag=()=>{try{return localStorage.getItem('vt_out')}catch(e){return null}};
+const setFlag=v=>{try{v?localStorage.setItem('vt_out','1'):localStorage.removeItem('vt_out')}catch(e){}};
 function endOf(t){const d=new Date(t),x=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+(S.months||1));d.setDate(Math.min(x,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.getTime()}
-const live=c=>c.p.length&&c.p.length<S.n&&Date.now()>=endOf(c.p[0].t)?{...c,p:[],old:[...c.old,...c.p]}:c;
+const expired=c=>c.p.length&&c.p.length<S.n&&Date.now()>=endOf(c.p[0].t);
+const live=c=>expired(c)?{...c,p:[],old:[...c.old,...c.p]}:c;
 const sum=a=>a.reduce((s,x)=>s+x.a,0);
 const match=t=>S.rules.filter(r=>t>=r.lo&&(r.hi===''||t<=r.hi)).sort((a,b)=>b.lo-a.lo)[0];
 const text=(r,t)=>r&&[r.pct?r.pct+'% refund'+(t?' = '+rs(Math.round(t*r.pct)/100):''):'',r.item].filter(Boolean).join(' + ')||'Koi gift set nahi';
+const all=c=>[...c.old,...c.p].sort((a,b)=>b.t-a.t);
 function show(id){['loginView','dashView','panel'].forEach(x=>$(x).classList.toggle('hidden',x!==id));$('msg').classList.toggle('hidden',!!id);document.querySelector('.wrap').classList.toggle('admin',id==='panel')}
+const view=()=>show(isOwner?'panel':mine&&!flag()?'dashView':'loginView');
 function drawMe(){if(!mine)return;const c=live(mine),cur=c.p.slice(0,S.n),v=cur.length,t=sum(cur),full=v>=S.n;
 $('hello').textContent='Namaste, '+c.name.split(' ')[0];
 $('ring').innerHTML=`<div class="mid"><b>${v}/${S.n}</b><span>payments</span></div>`+Array.from({length:S.n},(_,i)=>{const a=i/S.n*2*Math.PI-Math.PI/2;return`<div class="bead${i<v?' on':''}" style="left:${125+108*Math.cos(a)}px;top:${125+108*Math.sin(a)}px">${i<v?'✓':''}</div>`}).join('');
 $('nextLine').innerHTML=full?`<strong>Badhai ho! ${S.n} payment poori.</strong><br>Dukan par ye gift lein: ${esc(text(match(t),t))}<br><small>Kul amount: ${rs(t)}</small>`:`<strong>${S.n-v} payment aur</strong> karein gift paane ke liye.<br><small>Abhi tak kul: ${rs(t)}${v?' • Is hisab se gift: '+esc(text(match(t),t)):''}</small>`;
 $('cycleLine').textContent=full?(c.p.length>S.n?(c.p.length-S.n)+' payment agle round mein hain.':'Gift milne ke baad naya round shuru hoga.'):v?day(cur[0].t)+' se '+day(endOf(cur[0].t))+' tak':'';
+$('cycleLine').textContent+=' • ID: '+myId.slice(0,4);
+const k=c.old.length+c.p.length;if(seen!==null&&k>seen)toast('Naya transaction: '+rs(all(c)[0].a));seen=k;
 $('tiers').innerHTML=[...S.rules].sort((a,b)=>a.lo-b.lo).map((r,i)=>`<div class="tier${v&&match(t)===r?' earned':''}"><div class="n">${i+1}</div><div><p>${esc(text(r))}</p><small>${rs(r.lo)}${r.hi===''?' se zyada':' se '+rs(r.hi)}</small></div></div>`).join('');
 const all=[...c.old,...c.p].sort((a,b)=>b.t-a.t);
 $('hist').innerHTML=all.map((x,i)=>`<li><span>${i?'Payment':'Aapka naya transaction'}<small>${day(x.t)}</small></span><b>${rs(x.a)}</b></li>`).join('')+c.gifts.map(g=>`<li><span>Gift mila<small>${day(g.t)}</small></span><b>${esc(g.g)}</b></li>`).join('')||'<li class="empty">Abhi koi payment nahi.</li>'}
-function draw(){$('ub').innerHTML=cus.map(x=>{const c=live(x),cur=c.p.slice(0,S.n),t=sum(cur);return`<tr><td>${esc(c.name)}<br><a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></td><td><b>${cur.length}/${S.n}</b></td><td>${rs(t)}</td><td>${cur.length>=S.n?`${esc(text(match(t),t))}<br><button class="btn small" data-id="${esc(c.id)}">Gift de diya + Reset</button>`:`<small class="empty">${S.n-cur.length} baaki</small>`}</td></tr>`}).join('')||'<tr><td colspan="4" class="empty">Abhi koi customer nahi.</td></tr>';
-$('nums').innerHTML=cus.map(c=>`<option value="${esc(c.phone)}">${esc(c.name)}</option>`).join('');found()}
-const hits=()=>cus.filter(c=>c.phone===$('mp').value.trim());
-function found(){$('found').innerHTML=hits().map(x=>{const c=live(x);return`<div class="card" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> (${Math.min(c.p.length,S.n)}/${S.n})<br>${hits().length>1?`<label><input type="radio" name="who" value="${esc(c.id)}" style="width:auto"> Isme jodein</label><button class="link" data-do="merge">Doosra record isme milayein</button><br>`:''}${c.p.length?`<small>Aakhri: ${rs(c.p[c.p.length-1].a)}</small> <button class="link" data-do="undo">Hatayein</button><br>`:''}<button class="link" data-do="del">Customer hatayein</button></div>`}).join('')||($('mp').value.length===10?'<p class="err">Is number ka customer nahi mila. Pehle wo app mein login kare.</p>':'')}
+function draw(){const typed={},focus=document.activeElement.id,open=[...document.querySelectorAll('#list details[open]')].map(d=>d.dataset.id);
+$('list').querySelectorAll('input').forEach(x=>typed[x.id]=x.value);
+const q=$('q').value.trim().toLowerCase(),L=cus.map(live),ready=c=>c.p.length>=S.n,last=c=>all(c)[0]?.t||0,today=new Date().toDateString();
+$('stats').textContent=`Customers: ${L.length} • Gift dena hai: ${L.filter(ready).length} • Aaj: ${rs(sum(L.flatMap(all).filter(x=>new Date(x.t).toDateString()===today)))}`;
+$('list').innerHTML=L.filter(c=>(c.name+' '+c.phone).toLowerCase().includes(q)).sort((a,b)=>ready(b)-ready(a)||last(b)-last(a)).map(c=>{const id=esc(c.id),cur=c.p.slice(0,S.n),t=sum(cur),twin=L.filter(x=>x.phone===c.phone).length>1;
+return`<div class="card" data-id="${id}"><b>${esc(c.name)}</b> • <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a><br><small>${cur.length}/${S.n} payment • ${rs(t)} • ID: ${id.slice(0,4)}</small>
+${ready(c)?`<p><b>${esc(text(match(t),t))}</b></p><button class="btn small" data-do="give">Gift de diya + Reset</button>`:''}
+<input id="a_${id}" type="number" inputmode="decimal" enterkeyhint="done" placeholder="Amount ₹"><button class="btn" data-do="pay">Jodein</button>
+${twin?'<p class="err">Ye number do baar hai. Customer ke phone wali ID milayein.</p><button class="link" data-do="merge">Sab is record mein jodein</button>':''}
+<details data-id="${id}"${open.includes(c.id)?' open':''}><summary>History</summary>${all(c).map(x=>`<div>${day(x.t)} : ${rs(x.a)}</div>`).join('')}${c.gifts.map(g=>`<div>${day(g.t)} : gift (${esc(g.g)})</div>`).join('')}<button class="link" data-do="undo">Aakhri payment hatayein</button> <button class="link" data-do="del">Customer hatayein</button></details></div>`}).join('')||'<p class="empty">Koi customer nahi mila.</p>';
+for(const k in typed)if($(k))$(k).value=typed[k];if(focus.startsWith('a_')&&$(focus))$(focus).focus()}
 function addRow(r={}){const d=document.createElement('div');d.className='card';d.innerHTML='<input type="number" placeholder="Kitne se (₹)"><input type="number" placeholder="Kitne tak (khali = no limit)"><input type="number" step="any" placeholder="% refund"><input placeholder="Gift item (jaise T-shirt)"><button class="link">Ye gift hatayein</button>';d.querySelectorAll('input').forEach((x,i)=>x.value=[r.lo,r.hi,r.pct||'',r.item][i]??'');d.querySelector('button').onclick=()=>d.remove();$('tl').append(d)}
 function settings(){$('tg').value=S.n;$('mn').value=S.min;$('cm').value=S.months||1;$('tl').innerHTML='';S.rules.forEach(addRow)}
-document.querySelectorAll('.tabs [data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs [data-t]').forEach(x=>x.classList.toggle('on',x===b));['users','gifts','add'].forEach(t=>$('t-'+t).classList.toggle('hidden',t!==b.dataset.t))});
+document.querySelectorAll('.tabs [data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs [data-t]').forEach(x=>x.classList.toggle('on',x===b));['users','gifts'].forEach(t=>$('t-'+t).classList.toggle('hidden',t!==b.dataset.t))});
 $('showOwn').onclick=()=>$('ownBox').classList.toggle('hidden');
-if(typeof firebaseConfig==='undefined'||typeof firebase==='undefined'){$('msg').textContent='config.js ya internet check karein.'}else{
-firebase.initializeApp(firebaseConfig);const auth=firebase.auth(),db=firebase.firestore(),col=db.collection('customers'),sdoc=db.doc('settings/main');
+$('q').oninput=draw;$('addT').onclick=()=>addRow();
+if(typeof firebaseConfig==='undefined'||typeof firebase==='undefined'){$('msg').textContent='Internet ya config.js check karein, phir refresh karein.'}else{
+const make=(...n)=>{const app=firebase.initializeApp(firebaseConfig,...n),db=app.firestore();db.enablePersistence({synchronizeTabs:true}).catch(()=>{});return{auth:app.auth(),db}};
+const C=make(),O=make('owner'),col=O.db.collection('customers');
 const err=e=>{show('');$('msg').textContent='Data nahi khula: '+e.code};
-auth.onAuthStateChanged(u=>{subs.forEach(f=>f());subs=[];mine=null;cus=[];if(!u)return show('loginView');isOwner=u.email===OWNER_EMAIL;
-subs.push(sdoc.onSnapshot(d=>{if(d.exists)S={...S,...d.data()};if(isOwner){settings();draw()}else drawMe()},err));
-if(isOwner){show('panel');subs.push(col.onSnapshot(s=>{cus=s.docs.map(d=>({...d.data(),id:d.id}));draw()},err))}
-else subs.push(col.doc(u.uid).onSnapshot(d=>{if(d.exists){mine=d.data();show(flag()?'loginView':'dashView');drawMe()}else show('loginView')},err))});
-$('join').onclick=async()=>{const name=$('name').value.trim(),phone=$('phone').value.trim();if(!name||!/^[0-9]{10}$/.test(phone))return alert('Naam aur 10 ank ka number daalein');$('join').disabled=true;
-try{if(mine&&mine.phone===phone){setFlag(false);show('dashView');$('join').disabled=false;return}
-if(mine){if(!confirm('Is phone par doosre number se login karein?')){$('join').disabled=false;return}await auth.signOut()}
-setFlag(false);const u=auth.currentUser||(await auth.signInAnonymously()).user;await col.doc(u.uid).set({name,phone,p:[],old:[],gifts:[]})}catch(e){fail(e)}$('join').disabled=false};
-$('own').onclick=()=>auth.signInWithEmailAndPassword($('em').value.trim(),$('pw').value).then(()=>$('pw').value='').catch(fail);
-$('out').onclick=()=>auth.signOut();
-$('logout').onclick=()=>{if(confirm('Logout karein?')){setFlag(true);$('name').value=$('phone').value='';show('loginView')}};
-const write=(c,p,old,gifts)=>col.doc(c.id).update({p,old,gifts}).catch(fail);
-$('ub').onclick=e=>{const b=e.target.closest('button');if(!b)return;const c=live(cus.find(x=>x.id===b.dataset.id)),p=[...c.p],done=p.splice(0,S.n),g=text(match(sum(done)),sum(done));if(done.length<S.n||!confirm('Gift de diya: '+g+'?'))return;write(c,p,[...c.old,...done],[...c.gifts,{g,t:Date.now()}])};
-$('mp').oninput=found;
-$('mB').onclick=()=>{const h=hits(),a=+$('ma').value;let c=h[0];if(h.length>1){const r=document.querySelector('input[name=who]:checked');if(!r)return alert('Ek customer chunein');c=h.find(x=>x.id===r.value)}
-if(!c)return alert('Customer nahi mila');if(!(a>0&&a>=S.min))return alert('Kam se kam '+rs(S.min)+' jodein');if(!confirm(c.name+' : '+rs(a)+' jodein?'))return;c=live(c);write(c,[...c.p,{a,t:Date.now()}],c.old,c.gifts);$('ma').value=''};
-$('found').onclick=e=>{const b=e.target.closest('button');if(!b)return;const id=b.closest('.card').dataset.id,c=live(cus.find(x=>x.id===id)),d=b.dataset.do;
-if(d==='undo'&&confirm('Aakhri payment hatayein?'))write(c,c.p.slice(0,-1),c.old,c.gifts);
+const conf=db=>db.doc('settings/main').onSnapshot(d=>{if(d.exists)S={...S,...d.data()};if(isOwner){settings();draw()}else drawMe()},err);
+let cs=[],os=[];const stop=a=>a.splice(0).forEach(f=>f());
+C.auth.onAuthStateChanged(u=>{stop(cs);mine=null;seen=null;if(u&&!u.isAnonymous)return C.auth.signOut();if(!u)return view();myId=u.uid;
+cs.push(conf(C.db),C.db.collection('customers').doc(u.uid).onSnapshot({includeMetadataChanges:true},d=>{if(d.exists){mine=d.data();drawMe()}else{if(d.metadata.fromCache&&navigator.onLine)return;mine=null}view()},err))});
+O.auth.onAuthStateChanged(u=>{stop(os);cus=[];$('list').innerHTML='';isOwner=!!u&&u.email===OWNER_EMAIL;view();if(!isOwner)return;os.push(conf(O.db),col.onSnapshot(s=>{cus=s.docs.map(d=>({...d.data(),id:d.id}));draw()},err))});
+$('join').onclick=async()=>{const name=$('name').value.trim(),phone=$('phone').value.trim();if(!name||!/^[0-9]{10}$/.test(phone))return alert('Naam aur 10 ank ka number daalein');
+if(mine&&mine.phone===phone){setFlag(false);return view()}
+if(mine&&!confirm('Is phone par doosre number se login karein?'))return;$('join').disabled=true;
+try{if(mine)await C.auth.signOut();setFlag(false);const u=C.auth.currentUser||(await C.auth.signInAnonymously()).user;await C.db.collection('customers').doc(u.uid).set({name,phone,p:[],old:[],gifts:[]})}catch(e){fail(e)}$('join').disabled=false};
+$('own').onclick=()=>O.auth.signInWithEmailAndPassword($('em').value.trim(),$('pw').value).then(()=>$('pw').value='').catch(fail);
+$('out').onclick=()=>O.auth.signOut();
+$('logout').onclick=()=>{if(confirm('Logout karein?')){setFlag(true);$('name').value=$('phone').value='';view()}};
+const write=(id,data)=>col.doc(id).update(data).catch(fail);
+function pay(id){const raw=cus.find(x=>x.id===id),a=+$('a_'+id).value;if(!(a>0&&a>=S.min))return toast('Kam se kam '+rs(S.min)+' jodein');
+const x={a,t:Date.now()};$('a_'+id).value='';write(id,expired(raw)?{p:[x],old:live(raw).old}:{p:firebase.firestore.FieldValue.arrayUnion(x)});toast(raw.name+': '+rs(a)+' joda')}
+$('list').onkeydown=e=>{if(e.key==='Enter'&&e.target.id.startsWith('a_'))pay(e.target.id.slice(2))};
+$('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;const id=b.closest('.card').dataset.id,c=live(cus.find(x=>x.id===id)),d=b.dataset.do;
+if(d==='pay')pay(id);
+if(d==='give'){const p=[...c.p],done=p.splice(0,S.n),g=text(match(sum(done)),sum(done));if(confirm('Gift de diya: '+g+'?'))write(id,{p,old:[...c.old,...done],gifts:[...c.gifts,{g,t:Date.now()}]})}
+if(d==='undo'&&c.p.length&&confirm('Aakhri payment hatayein?'))write(id,{p:c.p.slice(0,-1)});
 if(d==='del'&&confirm(c.name+' ko hatayein?'))col.doc(id).delete().catch(fail);
-if(d==='merge'&&confirm('Customer wahi hai? Baaki record isme milayein?')){let{p,old,gifts}=c;const batch=db.batch();hits().filter(x=>x.id!==id).forEach(x=>{p=[...p,...x.p];old=[...old,...x.old];gifts=[...gifts,...x.gifts];batch.delete(col.doc(x.id))});p=[...p].sort((a,b)=>a.t-b.t);batch.update(col.doc(id),{p,old,gifts});batch.commit().catch(fail)}};
-$('addT').onclick=()=>addRow();
-$('saveS').onclick=()=>{const n=Math.floor(+$('tg').value);if(n<1||n>20)return alert('Ginti 1 se 20 rakhein');sdoc.set({n,min:+$('mn').value||1,months:Math.floor(+$('cm').value)||1,rules:[...$('tl').children].map(d=>{const v=[...d.querySelectorAll('input')].map(x=>x.value);return{lo:+v[0],hi:v[1]===''?'':+v[1],pct:+v[2],item:v[3].trim()}})}).then(()=>alert('Save ho gaya ✓')).catch(fail)};
+if(d==='merge'&&confirm('ID '+id.slice(0,4)+' customer ke phone wali hai?')){let{p,old,gifts}=c;const batch=O.db.batch();cus.filter(x=>x.phone===c.phone&&x.id!==id).forEach(x=>{p=[...p,...x.p];old=[...old,...x.old];gifts=[...gifts,...x.gifts];batch.delete(col.doc(x.id))});batch.update(col.doc(id),{p:[...p].sort((a,b)=>a.t-b.t),old,gifts});batch.commit().catch(fail)}};
+$('saveS').onclick=()=>{const n=Math.floor(+$('tg').value);if(n<1||n>20)return alert('Ginti 1 se 20 rakhein');O.db.doc('settings/main').set({n,min:+$('mn').value||1,months:Math.floor(+$('cm').value)||1,rules:[...$('tl').children].map(d=>{const v=[...d.querySelectorAll('input')].map(x=>x.value);return{lo:+v[0],hi:v[1]===''?'':+v[1],pct:+v[2],item:v[3].trim()}})}).then(()=>toast('Save ho gaya ✓')).catch(fail)};
 }
 </script></body></html>
