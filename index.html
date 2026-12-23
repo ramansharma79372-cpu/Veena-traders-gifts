@@ -93,7 +93,7 @@ th{color:var(--muted);font-weight:500}
  <section class="card hidden" id="ownBox"><h2>Owner login</h2><label>Email</label><input id="em" type="email"><label>Password</label><input id="pw" type="password"><button class="btn" id="own">Login</button></section>
 </div>
 <div id="dashView" class="hidden">
- <div class="hello"><h2 id="hello"></h2></div>
+ <div class="hello"><h2 id="hello"></h2><button class="link" id="logout">Logout</button></div>
  <div class="card"><div class="ringbox" id="ring"></div><p class="nextline" id="nextLine"></p><p class="cycle" id="cycleLine"></p></div>
  <div class="card"><h2>Aapke gifts</h2><div id="tiers"></div></div>
  <div class="card"><h2>Payment history</h2><ul class="hist" id="hist"></ul></div>
@@ -119,6 +119,8 @@ th{color:var(--muted);font-weight:500}
 <script src="config.js"></script>
 <script>
 const $=i=>document.getElementById(i);
+const flag=()=>{try{return localStorage.getItem('vt_out')}catch(e){return null}};
+const setFlag=v=>{try{v?localStorage.setItem('vt_out','1'):localStorage.removeItem('vt_out')}catch(e){}};
 let S={n:5,min:100,months:1,rules:[{lo:0,hi:'',pct:0,item:'Owner ka gift yahan set karein'}]},cus=[],mine=null,subs=[],isOwner=false;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const rs=v=>'₹'+Number(v).toLocaleString('en-IN'),day=t=>new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
@@ -151,11 +153,14 @@ const err=e=>{show('');$('msg').textContent='Data nahi khula: '+e.code};
 auth.onAuthStateChanged(u=>{subs.forEach(f=>f());subs=[];mine=null;cus=[];if(!u)return show('loginView');isOwner=u.email===OWNER_EMAIL;
 subs.push(sdoc.onSnapshot(d=>{if(d.exists)S={...S,...d.data()};if(isOwner){settings();draw()}else drawMe()},err));
 if(isOwner){show('panel');subs.push(col.onSnapshot(s=>{cus=s.docs.map(d=>({...d.data(),id:d.id}));draw()},err))}
-else subs.push(col.doc(u.uid).onSnapshot(d=>{if(d.exists){mine=d.data();show('dashView');drawMe()}else show('loginView')},err))});
+else subs.push(col.doc(u.uid).onSnapshot(d=>{if(d.exists){mine=d.data();show(flag()?'loginView':'dashView');drawMe()}else show('loginView')},err))});
 $('join').onclick=async()=>{const name=$('name').value.trim(),phone=$('phone').value.trim();if(!name||!/^[0-9]{10}$/.test(phone))return alert('Naam aur 10 ank ka number daalein');$('join').disabled=true;
-try{const u=auth.currentUser||(await auth.signInAnonymously()).user;await col.doc(u.uid).set({name,phone,p:[],old:[],gifts:[]})}catch(e){fail(e)}$('join').disabled=false};
+try{if(mine&&mine.phone===phone){setFlag(false);show('dashView');$('join').disabled=false;return}
+if(mine){if(!confirm('Is phone par doosre number se login karein?')){$('join').disabled=false;return}await auth.signOut()}
+setFlag(false);const u=auth.currentUser||(await auth.signInAnonymously()).user;await col.doc(u.uid).set({name,phone,p:[],old:[],gifts:[]})}catch(e){fail(e)}$('join').disabled=false};
 $('own').onclick=()=>auth.signInWithEmailAndPassword($('em').value.trim(),$('pw').value).then(()=>$('pw').value='').catch(fail);
 $('out').onclick=()=>auth.signOut();
+$('logout').onclick=()=>{if(confirm('Logout karein?')){setFlag(true);$('name').value=$('phone').value='';show('loginView')}};
 const write=(c,p,old,gifts)=>col.doc(c.id).update({p,old,gifts}).catch(fail);
 $('ub').onclick=e=>{const b=e.target.closest('button');if(!b)return;const c=live(cus.find(x=>x.id===b.dataset.id)),p=[...c.p],done=p.splice(0,S.n),g=text(match(sum(done)),sum(done));if(done.length<S.n||!confirm('Gift de diya: '+g+'?'))return;write(c,p,[...c.old,...done],[...c.gifts,{g,t:Date.now()}])};
 $('mp').oninput=found;
